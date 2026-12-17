@@ -1,0 +1,656 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta name="robots" content="noindex, nofollow" />
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <title>VaxFile Dashboard</title>
+    <link rel="icon" href="favicon.png" type="image/png" />
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <script>
+      (function () {
+        const DASHBOARD_KEY = 'dashboard_key';
+        const SUPABASE_ANON_KEY = 'sb_publishable_xQAQ6Y3k6i6EWd7BmE1OXQ_Q25mDaKR';
+        const root = document.getElementById('root');
+        const storedKey = localStorage.getItem(DASHBOARD_KEY);
+
+        window.__dashboardAuth = !!storedKey;
+        if (storedKey || !root) return;
+
+        root.innerHTML = `
+          <div style="min-height:100vh;background:#f8fafc;display:flex;align-items:center;justify-content:center;font-family:'DM Sans',sans-serif;color:#0f172a;padding:24px;">
+            <form id="auth-form" style="width:100%;max-width:340px;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:20px 22px;display:flex;flex-direction:column;gap:12px;box-shadow:0 1px 3px rgba(0,0,0,0.08);">
+              <div style="font-family:'Syne',sans-serif;font-size:20px;font-weight:700;">Dashboard Access</div>
+              <input id="auth-password" type="password" placeholder="Enter password" style="background:#f8fafc;border:1px solid #e2e8f0;color:#0f172a;border-radius:8px;padding:10px 12px;font-size:14px;outline:none;" />
+              <button type="submit" style="background:#3b82f6;color:#fff;border:none;border-radius:8px;padding:10px 12px;font-size:14px;cursor:pointer;">Submit</button>
+              <div id="auth-error" style="display:none;color:#ef4444;font-size:13px;">Wrong password</div>
+            </form>
+          </div>
+        `;
+
+        const form = document.getElementById('auth-form');
+        const input = document.getElementById('auth-password');
+        const error = document.getElementById('auth-error');
+
+        if (input) input.focus();
+        if (!form || !input || !error) return;
+
+        form.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          error.style.display = 'none';
+          try {
+            const response = await fetch('https://urbrqgtqwifojgrctlfu.supabase.co/functions/v1/errors?range=24h', {
+              headers: {
+                'apikey': SUPABASE_ANON_KEY,
+                'x-dashboard-key': input.value,
+              },
+            });
+            if (response.status === 200) {
+              localStorage.setItem(DASHBOARD_KEY, input.value);
+              window.location.reload();
+              return;
+            }
+            if (response.status === 401) {
+              error.style.display = 'block';
+            }
+          } catch (err) {}
+        });
+      })();
+    </script>
+
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/prop-types@15/prop-types.min.js"></script>
+    <script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+    <script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
+    <script type="text/babel">
+      const { useState, useEffect } = React;
+      const {
+        AreaChart, Area, BarChart, Bar, LineChart, Line,
+        XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Cell
+      } = Recharts;
+
+      // ─── Constants ────────────────────────────────────────────────────────────────
+
+      const TIME_RANGES = ["24h", "7d", "30d", "since v2"];
+
+      const EMPTY_DATA = {
+        newUsers: 0,
+        newUsersIos: 0,
+        newUsersAndroid: 0,
+        activeUsers: 0,
+        childrenAdded: 0,
+        vaccinesLogged: 0,
+        crashes: 0,
+        errors: 0,
+        usersTrend: [],
+        vaccineTrend: [],
+        childrenByCountry: [],
+        errorTypes: [],
+        fakeDoors: [
+          { feature: "multiple_children", label: "Add 2nd child", count: 0, icon: "👶" },
+          { feature: "doc_scan", label: "Doc scan (OCR)", count: 0, icon: "📄" },
+          { feature: "other_country", label: "Other country", count: 0, icon: "🌍" },
+        ],
+        fakeDoorTrend: [],
+        totalIntentTaps: 0,
+        upsellByFeature: [],
+        purchaseTappedByFeature: [],
+        purchasedByFeature: [],
+        purchasedTrend: [],
+        totalUpsells: 0,
+        totalPurchaseTapped: 0,
+        totalPurchased: 0,
+        allTimePurchased: 0,
+        rcTotalPurchases: null,
+        rcTotalRevenue: null,
+        rcDaily: [],
+      };
+
+      // ─── Theme ────────────────────────────────────────────────────────────────────
+
+      const theme = {
+        bg: "#f8fafc",
+        surface: "#ffffff",
+        border: "#e2e8f0",
+        accent: "#3b82f6",
+        accentGlow: "rgba(59,130,246,0.10)",
+        success: "#10b981",
+        warning: "#f59e0b",
+        danger: "#ef4444",
+        text: "#0f172a",
+        muted: "#64748b",
+        green: "#22c55e",
+      };
+
+      // ─── Components ───────────────────────────────────────────────────────────────
+
+      const OptInBadge = () => (
+        <span style={{
+          color: theme.muted,
+          fontSize: 10,
+          fontFamily: "'DM Mono', monospace",
+          background: "#f1f5f9",
+          border: "1px solid #e2e8f0",
+          padding: "1px 6px",
+          borderRadius: 99,
+          marginLeft: 4,
+          letterSpacing: "0.04em",
+        }}>opt-in only</span>
+      );
+
+      const StatCard = ({ label, value, sub, color = theme.accent, dimmed = false, valueMuted = false, optIn = false, breakdown = null }) => (
+        <div style={{
+          background: theme.surface, border: `1px solid ${theme.border}`,
+          borderRadius: 12, padding: "20px 22px", position: "relative", overflow: "hidden",
+          transition: "opacity 0.15s ease",
+          boxShadow: "0 1px 3px rgba(0,0,0,0.06)",
+        }}>
+          <div style={{
+            position: "absolute", top: 0, left: 0, right: 0, height: 2,
+            background: color, opacity: 0.7,
+          }} />
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 8, minHeight: 22 }}>
+            <div style={{ color: theme.muted, fontSize: 12, fontFamily: "'DM Mono', monospace", letterSpacing: "0.08em", textTransform: "uppercase" }}>{label}</div>
+            {optIn && <div style={{ flexShrink: 0 }}><OptInBadge /></div>}
+          </div>
+          <div style={{
+            color: dimmed ? theme.muted : (valueMuted ? theme.muted : theme.text),
+            fontSize: valueMuted ? 15 : 32,
+            fontFamily: valueMuted ? "'DM Sans', sans-serif" : "'Syne', sans-serif",
+            fontWeight: valueMuted ? 500 : 700,
+            lineHeight: valueMuted ? 1.25 : 1,
+          }}>{dimmed ? <span className="loading-dash">—</span> : (typeof value === "number" ? value.toLocaleString() : value)}</div>
+          {!dimmed && breakdown && (
+            <div style={{ display: "flex", gap: 12, marginTop: 8 }}>
+              <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 11, color: theme.muted }}>
+                iOS <strong style={{ color: theme.text }}>{breakdown.ios.toLocaleString()}</strong>
+              </span>
+              <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 11, color: theme.muted }}>
+                Android <strong style={{ color: theme.text }}>{breakdown.android.toLocaleString()}</strong>
+              </span>
+            </div>
+          )}
+          {!dimmed && sub && !breakdown && <div style={{ color: theme.muted, fontSize: 12, marginTop: 6, fontFamily: "'DM Mono', monospace" }}>{sub}</div>}
+        </div>
+      );
+
+      const SectionHeader = ({ icon, title, source, optIn = false }) => (
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, marginBottom: 16 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <span style={{ fontSize: 18 }}>{icon}</span>
+            <span style={{ color: theme.text, fontFamily: "'Syne', sans-serif", fontWeight: 700, fontSize: 16 }}>{title}</span>
+          </div>
+          <div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0, whiteSpace: "nowrap" }}>
+            {source && <span style={{ color: theme.muted, fontSize: 11, fontFamily: "'DM Mono', monospace", background: "#f1f5f9", border: "1px solid #e2e8f0", padding: "2px 8px", borderRadius: 99 }}>{source}</span>}
+            {optIn && <OptInBadge />}
+          </div>
+        </div>
+      );
+
+      const CustomTooltip = ({ active, payload, label }) => {
+        if (!active || !payload?.length) return null;
+        return (
+          <div style={{ background: "#ffffff", border: `1px solid ${theme.border}`, borderRadius: 8, padding: "8px 14px", fontSize: 13, color: theme.text, fontFamily: "'DM Mono', monospace", boxShadow: "0 2px 8px rgba(0,0,0,0.10)" }}>
+            <div style={{ color: theme.muted, marginBottom: 4 }}>{label}</div>
+            {payload.map((p, i) => <div key={i} style={{ color: p.color }}>{p.value}</div>)}
+          </div>
+        );
+      };
+
+      // ─── Main Dashboard ───────────────────────────────────────────────────────────
+
+      function Dashboard() {
+        const [timeRange, setTimeRange] = useState("24h");
+        const [activeTab, setActiveTab] = useState("overview");
+        const [data, setData] = useState(null);
+        const [loading, setLoading] = useState(true);
+        const [cache] = useState({});
+        const [refreshKey, setRefreshKey] = useState(0);
+
+        useEffect(() => {
+          const rangeMap = {
+            "24h": "24h",
+            "7d": "7d",
+            "30d": "30d",
+            
+            "since v2": "since_v2",
+          };
+
+          const rangeParam = rangeMap[timeRange] || "24h";
+          let cancelled = false;
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+          const SUPABASE_ANON_KEY = 'sb_publishable_xQAQ6Y3k6i6EWd7BmE1OXQ_Q25mDaKR';
+
+          const fetchJsonWithRetry = async (url, retries = 1, retryDelayMs = 300) => {
+            let lastError;
+            for (let attempt = 0; attempt <= retries; attempt += 1) {
+              try {
+                const response = await fetch(url, {
+                  headers: {
+                    'apikey': SUPABASE_ANON_KEY,
+                    'x-dashboard-key': localStorage.getItem('dashboard_key') || '',
+                  },
+                });
+                if (response.status === 401) {
+                  localStorage.removeItem('dashboard_key');
+                  window.location.reload();
+                  return new Promise(() => {});
+                }
+                if (!response.ok) {
+                  throw new Error(`HTTP ${response.status}`);
+                }
+                return await response.json();
+              } catch (error) {
+                lastError = error;
+                if (attempt < retries) {
+                  await sleep(retryDelayMs);
+                }
+              }
+            }
+            throw lastError || new Error("Request failed");
+          };
+
+          const fetchData = async () => {
+            if (cache[rangeParam]) {
+              setData(cache[rangeParam]);
+              setLoading(false);
+              return;
+            }
+            setLoading(true);
+            try {
+              // growth + purchases get platform breakdown (ios/android separately)
+              // events, intent, errors do NOT filter by platform
+              const [growth, growthIos, growthAndroid, events, intent, errors, purchases, rc] = await Promise.all([
+                fetchJsonWithRetry(`https://urbrqgtqwifojgrctlfu.supabase.co/functions/v1/growth?range=${rangeParam}&platform=all`),
+                fetchJsonWithRetry(`https://urbrqgtqwifojgrctlfu.supabase.co/functions/v1/growth?range=${rangeParam}&platform=ios`),
+                fetchJsonWithRetry(`https://urbrqgtqwifojgrctlfu.supabase.co/functions/v1/growth?range=${rangeParam}&platform=android`),
+                fetchJsonWithRetry(`https://urbrqgtqwifojgrctlfu.supabase.co/functions/v1/events?range=${rangeParam}`),
+                fetchJsonWithRetry(`https://urbrqgtqwifojgrctlfu.supabase.co/functions/v1/intent?range=${rangeParam}`),
+                fetchJsonWithRetry(`https://urbrqgtqwifojgrctlfu.supabase.co/functions/v1/errors?range=${rangeParam}`),
+                fetchJsonWithRetry(`https://urbrqgtqwifojgrctlfu.supabase.co/functions/v1/purchases?range=${rangeParam}`),
+                fetchJsonWithRetry(`https://urbrqgtqwifojgrctlfu.supabase.co/functions/v1/revenuecat?range=${rangeParam}`).catch(() => ({})),
+              ]);
+
+              const usersTrend = (events.appOpensTrend || []).map((point) => ({
+                day: point.day ?? point.date,
+                value: Number(point.value ?? point.count) || 0,
+              }));
+              const vaccineTrend = (events.vaccineTrend || []).map((point) => ({
+                day: point.day ?? point.date,
+                value: Number(point.value ?? point.count) || 0,
+              }));
+
+              if (!cancelled) {
+                const result = {
+                  newUsers: Number(growth.newUsers) || 0,
+                  newUsersIos: Number(growthIos.newUsers) || 0,
+                  newUsersAndroid: Number(growthAndroid.newUsers) || 0,
+                  activeUsers: Number(events.appOpens) || 0,
+                  childrenAdded: Number(growth.childrenAdded) || 0,
+                  vaccinesLogged: Number(growth.vaccinesLogged || events.vaccinesLogged) || 0,
+                  crashes: Number(errors.totalCrashes) || 0,
+                  errors: Number(errors.totalErrors) || 0,
+                  usersTrend,
+                  vaccineTrend,
+                  childrenByCountry: growth.childrenByCountry || [],
+                  errorTypes: errors.errorTypes || [],
+                  fakeDoors: intent.fakeDoors || EMPTY_DATA.fakeDoors,
+                  fakeDoorTrend: (intent.fakeDoorTrend || []).map((point) => ({
+                    day: point.day,
+                    value: Number(point.value) || 0,
+                  })),
+                  totalIntentTaps: Number(intent.totalIntentTaps) || 0,
+                  upsellByFeature: purchases.upsellByFeature || [],
+                  purchaseTappedByFeature: purchases.purchaseTappedByFeature || [],
+                  purchasedByFeature: purchases.purchasedByFeature || [],
+                  purchasedTrend: (purchases.purchasedTrend || []).map((point) => ({
+                    day: point.day,
+                    value: Number(point.value) || 0,
+                  })),
+                  totalUpsells: Number(purchases.totalUpsells) || 0,
+                  totalPurchaseTapped: Number(purchases.totalPurchaseTapped) || 0,
+                  totalPurchased: Number(purchases.totalPurchased) || 0,
+                  allTimePurchased: Number(purchases.allTimePurchased) || 0,
+                  rcTotalPurchases: rc.rcTotalPurchases ?? null,
+                  rcTotalRevenue: rc.rcTotalRevenue ?? null,
+                  rcDaily: (rc.rcDaily || []).map((point) => {
+                    const dt = new Date(point.day + "T00:00:00Z");
+                    return {
+                      day: dt.toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }),
+                      value: Number(point.revenue) || 0,
+                    };
+                  }),
+                };
+                cache[rangeParam] = result;
+                setData(result);
+              }
+            } catch (error) {
+              if (!cancelled) {
+                setData(EMPTY_DATA);
+              }
+            } finally {
+              if (!cancelled) {
+                setLoading(false);
+              }
+            }
+          };
+
+          fetchData();
+
+          return () => {
+            cancelled = true;
+          };
+        }, [timeRange, refreshKey]);
+
+        const d = data || EMPTY_DATA;
+
+        const tabs = [
+          { id: "overview", label: "Overview" },
+          { id: "errors", label: "Errors" },
+          { id: "purchases", label: "Purchase Behaviour" },
+        ];
+
+        return (
+          <div style={{
+            minHeight: "100vh", background: theme.bg, color: theme.text,
+            fontFamily: "'DM Sans', sans-serif",
+            paddingBottom: 40,
+          }}>
+            {/* Google Fonts */}
+            <style>{`
+              @import url('https://fonts.googleapis.com/css2?family=Syne:ital,wght@0,700&family=DM+Sans:wght@400;500&family=DM+Mono:wght@400;500&display=swap');
+              * { box-sizing: border-box; }
+              ::-webkit-scrollbar { width: 4px; height: 4px; }
+              ::-webkit-scrollbar-track { background: #f8fafc; }
+              ::-webkit-scrollbar-thumb { background: #e2e8f0; border-radius: 2px; }
+              select { -webkit-appearance: none; }
+              @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: 0; } }
+              .loading-dash { animation: blink 1s ease-in-out infinite; }
+            `}</style>
+
+            {/* Header */}
+            <div style={{
+              borderBottom: `1px solid ${theme.border}`,
+              padding: "16px 24px", display: "flex", alignItems: "center",
+              justifyContent: "space-between", flexWrap: "wrap", gap: 12,
+              position: "sticky", top: 0, background: theme.bg, zIndex: 10,
+            }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <img src="favicon.png" alt="VaxFile" style={{ width: 28, height: 28, borderRadius: 8 }} />
+                <span style={{ fontFamily: "'Syne', sans-serif", fontWeight: 800, fontSize: 17, letterSpacing: "-0.02em" }}>VaxFile</span>
+                <span style={{ color: theme.muted, fontFamily: "'DM Mono', monospace", fontSize: 11 }}>Analytics</span>
+              </div>
+
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                {/* Refresh */}
+                <button type="button" onClick={() => { const rp = {"24h":"24h","7d":"7d","30d":"30d","since v2":"since_v2"}[timeRange] || "24h"; delete cache[rp]; setRefreshKey(k => k + 1); }} title="Refresh" style={{
+                  background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 8,
+                  width: 32, height: 32, display: "flex", alignItems: "center", justifyContent: "center",
+                  cursor: "pointer", color: theme.muted, boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                  transition: "color 0.15s", fontSize: 16,
+                }}>
+                  ↻
+                </button>
+                {/* Time Range */}
+                <div style={{ display: "flex", background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 8, overflow: "hidden", boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
+                  {TIME_RANGES.map(t => (
+                    <button key={t} type="button" onClick={() => setTimeRange(t)} style={{
+                      background: timeRange === t ? theme.accent : "transparent",
+                      color: timeRange === t ? "#fff" : theme.muted,
+                      border: "none", padding: "6px 14px", cursor: "pointer",
+                      fontFamily: "'DM Mono', monospace", fontSize: 12, transition: "all 0.15s",
+                    }}>{t}</button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Tabs */}
+            <div style={{
+              borderBottom: `1px solid ${theme.border}`,
+              padding: "0 24px", display: "flex", gap: 0, overflowX: "auto",
+              background: theme.bg,
+            }}>
+              {tabs.map(tab => (
+                <button key={tab.id} onClick={() => setActiveTab(tab.id)} style={{
+                  background: "none", border: "none",
+                  borderBottom: activeTab === tab.id ? `2px solid ${theme.accent}` : "2px solid transparent",
+                  color: activeTab === tab.id ? theme.text : theme.muted,
+                  padding: "14px 20px", cursor: "pointer",
+                  fontFamily: "'DM Sans', sans-serif", fontWeight: 500, fontSize: 14,
+                  whiteSpace: "nowrap", transition: "all 0.15s",
+                  marginBottom: -1,
+                }}>{tab.label}</button>
+              ))}
+            </div>
+
+            <div style={{ padding: "24px 24px 0", maxWidth: 1200, margin: "0 auto" }}>
+
+              {/* ── OVERVIEW TAB ── */}
+              {activeTab === "overview" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+                  {/* Top KPIs */}
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 14 }}>
+                    <StatCard
+                      label="New Users"
+                      value={d.newUsers}
+                      color={theme.accent}
+                      dimmed={loading}
+                    />
+                    <StatCard label="App Opens" value={d.activeUsers} color="#6366f1" dimmed={loading} optIn={true} />
+                    <StatCard label="Children Added" value={d.childrenAdded} color={theme.success} dimmed={loading} />
+                    <StatCard label="Vaccines Logged" value={d.vaccinesLogged} color="#f59e0b" dimmed={loading} />
+                  </div>
+
+                  {/* Trend + Country */}
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 14 }}>
+                    <div style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 12, padding: "20px 22px", boxShadow: "0 1px 3px rgba(0,0,0,0.06)" }}>
+                      <SectionHeader icon="📈" title="Vaccines Logged" source="Supabase" />
+                      <ResponsiveContainer width="100%" height={180}>
+                        <AreaChart data={d.vaccineTrend}>
+                          <defs>
+                            <linearGradient id="colorVax" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor="#f59e0b" stopOpacity={0.2} />
+                              <stop offset="95%" stopColor="#f59e0b" stopOpacity={0} />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="3 3" stroke={theme.border} />
+                          <XAxis dataKey="day" stroke={theme.muted} tick={{ fontSize: 11, fontFamily: "'DM Mono', monospace" }} />
+                          <YAxis stroke={theme.muted} tick={{ fontSize: 11, fontFamily: "'DM Mono', monospace" }} />
+                          <Tooltip content={<CustomTooltip />} />
+                          <Area type="monotone" dataKey="value" name="Vaccines Logged" stroke="#f59e0b" fill="url(#colorVax)" strokeWidth={2} />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                    <div style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 12, padding: "20px 22px", boxShadow: "0 1px 3px rgba(0,0,0,0.06)" }}>
+                      <SectionHeader icon="🌍" title="Children added by country" source="Supabase" />
+                      <ResponsiveContainer width="100%" height={180}>
+                        <BarChart data={d.childrenByCountry} layout="vertical">
+                          <CartesianGrid strokeDasharray="3 3" stroke={theme.border} horizontal={false} />
+                          <XAxis type="number" stroke={theme.muted} tick={{ fontSize: 11, fontFamily: "'DM Mono', monospace" }} />
+                          <YAxis type="category" dataKey="country" stroke={theme.muted} tick={{ fontSize: 11, fontFamily: "'DM Mono', monospace" }} width={30} />
+                          <Tooltip content={<CustomTooltip />} />
+                          <Bar dataKey="count" name="Users" radius={[0, 4, 4, 0]}>
+                            {d.childrenByCountry.map((_, i) => (
+                              <Cell key={i} fill={`hsl(${210 + i * 18}, 65%, ${50 - i * 2}%)`} />
+                            ))}
+                          </Bar>
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ── ERRORS TAB ── */}
+              {activeTab === "errors" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 14 }}>
+                    <StatCard label="Total Crashes" value={d.crashes} color={theme.danger} dimmed={loading} optIn={true} />
+                    <StatCard label="Total Errors" value={d.errors} color={theme.warning} sub="All types" dimmed={loading} optIn={true} />
+                  </div>
+
+                  <div style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 12, padding: "20px 22px", boxShadow: "0 1px 3px rgba(0,0,0,0.06)" }}>
+                    <SectionHeader icon="🔴" title="Error Breakdown" source="PostHog" optIn={true} />
+                    <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 8 }}>
+                      {d.errorTypes.length === 0 ? (
+                        <div style={{ color: theme.muted, fontSize: 14, padding: "16px 0" }}>No errors in this period</div>
+                      ) : d.errorTypes.map((e, i) => {
+                        const max = d.errorTypes[0].count;
+                        const pct = (e.count / max) * 100;
+                        const iscrash = e.isCrash === true || e.name.toLowerCase().includes("crash") || e.name.startsWith("$exception") || e.name.includes("auth_sign_in_failed");
+                        const displayName = e.name.replace(/_/g, " ").replace(/^\$/, "");
+                        return (
+                          <div key={i} style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                            <div style={{ flex: "0 0 45%", maxWidth: 420, fontSize: 12, fontFamily: "'DM Mono', monospace", color: iscrash ? theme.danger : theme.muted, wordBreak: "break-word" }}>{displayName}</div>
+                            <div style={{ flex: 1, background: theme.border, borderRadius: 4, height: 8, overflow: "hidden" }}>
+                              <div style={{ width: `${pct}%`, height: "100%", background: iscrash ? theme.danger : theme.warning, borderRadius: 4, transition: "width 0.4s ease" }} />
+                            </div>
+                            <div style={{ width: 40, fontSize: 13, fontFamily: "'DM Mono', monospace", color: theme.text, textAlign: "right" }}>{e.count}</div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                </div>
+              )}
+
+              {/* ── PURCHASE BEHAVIOUR TAB ── */}
+              {activeTab === "purchases" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 14 }}>
+                    <StatCard label="Total Purchases" value={d.rcTotalPurchases} color={theme.success} sub={d.rcTotalRevenue != null ? `€${Number(d.rcTotalRevenue).toFixed(2)} · all time · RevenueCat` : "all time · RevenueCat"} dimmed={loading} />
+                    <StatCard label="Upsell Views" value={d.totalUpsells} color="#6366f1" dimmed={loading} optIn={true} />
+                    <StatCard label="Purchase Tapped" value={d.totalPurchaseTapped} color="#f59e0b" dimmed={loading} optIn={true} />
+                    <StatCard label="Purchased" value={d.totalPurchased} color={theme.success} sub={timeRange} dimmed={loading} optIn={true} />
+                  </div>
+
+                  <div style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 12, padding: "20px 22px", boxShadow: "0 1px 3px rgba(0,0,0,0.06)" }}>
+                    <SectionHeader icon="💰" title="Conversion Funnel" source="PostHog" optIn={true} />
+                    <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 12 }}>
+                      {[
+                        { label: "Upsell Views", count: d.totalUpsells, color: "#6366f1" },
+                        { label: "Purchase Tapped", count: d.totalPurchaseTapped, color: "#f59e0b" },
+                        { label: "Purchased", count: d.totalPurchased, color: theme.success },
+                      ].map((step) => {
+                        const max = d.totalUpsells || 1;
+                        const pct = (step.count / max) * 100;
+                        return (
+                          <div key={step.label}>
+                            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+                              <span style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 500, fontSize: 14, color: theme.text }}>{step.label}</span>
+                              <span style={{ fontFamily: "'Syne', sans-serif", fontWeight: 700, fontSize: 22, color: theme.text }}>{step.count.toLocaleString()}</span>
+                            </div>
+                            <div style={{ background: theme.border, borderRadius: 6, height: 10, overflow: "hidden" }}>
+                              <div style={{
+                                width: `${pct}%`, height: "100%",
+                                background: step.color,
+                                borderRadius: 6, transition: "width 0.5s ease",
+                                opacity: 0.85,
+                              }} />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 12, padding: "20px 22px", boxShadow: "0 1px 3px rgba(0,0,0,0.06)" }}>
+                    <SectionHeader icon="🎯" title="By Feature" source="PostHog" optIn={true} />
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 20, marginTop: 12 }}>
+                      {[
+                        { title: "Upsell Views", items: d.upsellByFeature, color: "#6366f1" },
+                        { title: "Purchase Tapped", items: d.purchaseTappedByFeature, color: "#f59e0b" },
+                        { title: "Purchased", items: d.purchasedByFeature, color: theme.success },
+                      ].map((column) => (
+                        <div key={column.title}>
+                          <div style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: 13, color: theme.muted, marginBottom: 12 }}>{column.title}</div>
+                          <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+                            {(column.items.length ? column.items : [{ feature: "none", label: "No data", icon: "—", count: 0 }]).map((item) => {
+                              const max = column.items[0]?.count || 1;
+                              const pct = (item.count / max) * 100;
+                              return (
+                                <div key={item.feature}>
+                                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                                    <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                                      <span style={{ fontSize: 14 }}>{item.icon}</span>
+                                      <span style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 500, fontSize: 12, color: theme.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{item.label}</span>
+                                    </div>
+                                    <span style={{ fontFamily: "'DM Mono', monospace", fontSize: 12, color: theme.text, flexShrink: 0, marginLeft: 8 }}>{item.count.toLocaleString()}</span>
+                                  </div>
+                                  <div style={{ background: theme.border, borderRadius: 4, height: 6, overflow: "hidden" }}>
+                                    <div style={{
+                                      width: `${pct}%`, height: "100%",
+                                      background: column.color,
+                                      borderRadius: 4, transition: "width 0.5s ease",
+                                      opacity: 0.85,
+                                    }} />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 12, padding: "20px 22px", boxShadow: "0 1px 3px rgba(0,0,0,0.06)" }}>
+                    <SectionHeader icon="💶" title="Revenue Per Day" source="RevenueCat" />
+                    {d.rcDaily.length === 0 ? (
+                      <div style={{ color: theme.muted, fontSize: 14, padding: "16px 0" }}>No revenue data for this period</div>
+                    ) : (
+                      <ResponsiveContainer width="100%" height={180}>
+                        <BarChart data={d.rcDaily}>
+                          <CartesianGrid strokeDasharray="3 3" stroke={theme.border} />
+                          <XAxis dataKey="day" stroke={theme.muted} tick={{ fontSize: 11, fontFamily: "'DM Mono', monospace" }} interval="preserveStartEnd" />
+                          <YAxis stroke={theme.muted} tick={{ fontSize: 11, fontFamily: "'DM Mono', monospace" }} tickFormatter={(v) => `€${v}`} />
+                          <Tooltip content={<CustomTooltip />} />
+                          <Bar dataKey="value" name="Revenue (€)" fill={theme.success} radius={[3, 3, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    )}
+                  </div>
+
+                  <div style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 12, padding: "20px 22px", boxShadow: "0 1px 3px rgba(0,0,0,0.06)" }}>
+                    <SectionHeader icon="📈" title="Purchases Over Time" source="PostHog" optIn={true} />
+                    <ResponsiveContainer width="100%" height={180}>
+                      <AreaChart data={d.purchasedTrend}>
+                        <defs>
+                          <linearGradient id="gradPurchases" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor={theme.success} stopOpacity={0.25} />
+                            <stop offset="95%" stopColor={theme.success} stopOpacity={0} />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke={theme.border} />
+                        <XAxis dataKey="day" stroke={theme.muted} tick={{ fontSize: 11, fontFamily: "'DM Mono', monospace" }} />
+                        <YAxis stroke={theme.muted} tick={{ fontSize: 11, fontFamily: "'DM Mono', monospace" }} />
+                        <Tooltip content={<CustomTooltip />} />
+                        <Area type="monotone" dataKey="value" name="Purchases" stroke={theme.success} fill="url(#gradPurchases)" strokeWidth={2} dot={false} />
+                      </AreaChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div style={{ textAlign: "center", marginTop: 40, color: theme.muted, fontFamily: "'DM Mono', monospace", fontSize: 11 }}>
+              VaxFile Analytics · data from PostHog + Supabase
+            </div>
+          </div>
+        );
+      }
+
+      if (window.__dashboardAuth) {
+        ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(Dashboard));
+      }
+    </script>
+  </body>
+</html>
