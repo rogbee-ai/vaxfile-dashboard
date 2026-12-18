@@ -558,49 +558,52 @@
                     </div>
                   </div>
 
-                  <div style={{ background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 12, padding: "20px 22px", boxShadow: "0 1px 3px rgba(0,0,0,0.06)" }}>
-                    <SectionHeader icon="🌍" title="Customers By Country" source="RevenueCat" />
-                    <div style={{ fontSize: 11, color: theme.muted, fontFamily: "'DM Mono', monospace", marginBottom: 12 }}>
-                      darker = premium · lighter = not premium · customers first seen in {timeRange}
-                    </div>
-                    {d.rcCountries.length === 0 ? (
-                      <div style={{ color: theme.muted, fontSize: 14, padding: "16px 0" }}>No customer data for this period</div>
-                    ) : (() => {
-                      const BAR_H = 160;
-                      const rows = d.rcCountries.map((r) => ({ ...r, total: Math.max(r.customers, r.premium) }));
-                      const max = Math.max(...rows.map((r) => r.total), 1);
-                      const flag = (code) => code
-                        ? String.fromCodePoint(...code.toUpperCase().split("").map((c) => 127397 + c.charCodeAt(0)))
-                        : "🏳️";
+                  {(() => {
+                    const BAR_H = 160;
+                    const flag = (code) => code
+                      ? String.fromCodePoint(...code.toUpperCase().split("").map((c) => 127397 + c.charCodeAt(0)))
+                      : "🏳️";
+                    const hueOf = (country) => (Math.max(0, d.rcCountries.findIndex((r) => r.country === country)) * 47) % 360;
+                    const cardStyle = { background: theme.surface, border: `1px solid ${theme.border}`, borderRadius: 12, padding: "20px 22px", boxShadow: "0 1px 3px rgba(0,0,0,0.06)" };
+                    const legendStyle = { fontSize: 11, color: theme.muted, fontFamily: "'DM Mono', monospace", marginBottom: 12 };
+                    const renderBars = (rows, key, noun, emptyText) => {
+                      if (rows.length === 0) return <div style={{ color: theme.muted, fontSize: 14, padding: "16px 0" }}>{emptyText}</div>;
+                      const max = Math.max(...rows.map((r) => r[key]), 1);
                       return (
                         <div style={{ overflowX: "auto", WebkitOverflowScrolling: "touch", paddingBottom: 6 }}>
                           <div style={{ display: "flex", gap: 10, width: "max-content", minWidth: "100%" }}>
-                            {rows.map((r, i) => {
-                              const hue = (i * 47) % 360;
-                              const dark = `hsl(${hue}, 55%, 40%)`;
-                              const light = `hsl(${hue}, 55%, 78%)`;
-                              const h = (r.total / max) * BAR_H;
-                              const ph = (r.premium / r.total) * h;
-                              return (
-                                <div key={r.country} title={`${r.country}: ${r.total} customers, ${r.premium} premium`}
-                                  style={{ flex: "0 0 44px", display: "flex", flexDirection: "column", alignItems: "center" }}>
-                                  <div style={{ fontSize: 11, fontFamily: "'DM Mono', monospace", color: theme.text, marginBottom: 4 }}>{r.total}</div>
-                                  <div style={{ height: BAR_H, width: 32, display: "flex", flexDirection: "column", justifyContent: "flex-end", borderBottom: `1px solid ${theme.border}` }}>
-                                    <div style={{ height: h - ph, background: light, borderRadius: ph > 0 ? "4px 4px 0 0" : "4px 4px 0 0" }} />
-                                    <div style={{ height: ph, background: dark, display: "flex", alignItems: "center", justifyContent: "center", color: "#fff", fontSize: 10, fontFamily: "'DM Mono', monospace" }}>
-                                      {ph >= 14 ? r.premium : ""}
-                                    </div>
-                                  </div>
-                                  <div style={{ marginTop: 6, fontSize: 11, fontFamily: "'DM Mono', monospace", color: theme.muted }}>{r.code || "--"}</div>
-                                  <div style={{ fontSize: 18, lineHeight: 1.2 }}>{flag(r.code)}</div>
+                            {rows.map((r) => (
+                              <div key={r.country} title={`${r.country}: ${r[key]} ${noun}`}
+                                style={{ flex: "0 0 44px", display: "flex", flexDirection: "column", alignItems: "center" }}>
+                                <div style={{ fontSize: 11, fontFamily: "'DM Mono', monospace", color: theme.text, marginBottom: 4 }}>{r[key]}</div>
+                                <div style={{ height: BAR_H, width: 32, display: "flex", flexDirection: "column", justifyContent: "flex-end", borderBottom: `1px solid ${theme.border}` }}>
+                                  <div style={{ height: (r[key] / max) * BAR_H, background: `hsl(${hueOf(r.country)}, 55%, 48%)`, borderRadius: "4px 4px 0 0" }} />
                                 </div>
-                              );
-                            })}
+                                <div style={{ marginTop: 6, fontSize: 11, fontFamily: "'DM Mono', monospace", color: theme.muted }}>{r.code || "--"}</div>
+                                <div style={{ fontSize: 18, lineHeight: 1.2 }}>{flag(r.code)}</div>
+                              </div>
+                            ))}
                           </div>
                         </div>
                       );
-                    })()}
-                  </div>
+                    };
+                    const byCustomers = d.rcCountries.filter((r) => r.customers > 0).sort((a, b) => b.customers - a.customers);
+                    const byPurchases = d.rcCountries.filter((r) => r.premium > 0).sort((a, b) => b.premium - a.premium);
+                    return (
+                      <>
+                        <div style={cardStyle}>
+                          <SectionHeader icon="🌍" title="Customers By Country" source="RevenueCat" />
+                          <div style={legendStyle}>customers first seen in {timeRange}</div>
+                          {renderBars(byCustomers, "customers", "customers", "No customer data for this period")}
+                        </div>
+                        <div style={cardStyle}>
+                          <SectionHeader icon="💶" title="Purchases By Country" source="RevenueCat" />
+                          <div style={legendStyle}>purchases in {timeRange}, by purchase country (can differ from the customer's country)</div>
+                          {renderBars(byPurchases, "premium", "purchases", "No purchases in this period")}
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
               )}
 
